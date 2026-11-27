@@ -92,6 +92,33 @@ func TestDumpListAndDryRunMutuallyExclusive(t *testing.T) {
 	}
 }
 
+func TestDumpPrune(t *testing.T) {
+	for _, flag := range []string{"-l", "-i"} {
+		if code, _, _ := run("dump", flag, "--prune", t.TempDir()); code != 1 {
+			t.Errorf("%s with --prune: code=%d", flag, code)
+		}
+	}
+	top := ocisFixture(t)
+	out := filepath.Join(t.TempDir(), "out")
+	stale := filepath.Join(out, "personal", "jdoe", "stale.txt")
+	if err := os.MkdirAll(filepath.Dir(stale), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stale, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, so, se := run("dump", top, out, "--prune")
+	if code != 0 {
+		t.Fatalf("code=%d stderr=%s", code, se)
+	}
+	if _, err := os.Stat(stale); err == nil {
+		t.Error("stale file was not pruned")
+	}
+	if !strings.Contains(so, "Pruned:  1") {
+		t.Errorf("summary:\n%s", so)
+	}
+}
+
 func TestDumpArgValidation(t *testing.T) {
 	if code, _, _ := run("dump", "a", "b", "c"); code != 1 {
 		t.Errorf("too many args: code=%d", code)

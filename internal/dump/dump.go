@@ -45,6 +45,10 @@ type Options struct {
 	// or updated), at the same relative path as in OutDir. Files are
 	// hardline when possible and copied otherwise.
 	ChangesDir string
+	// Prune removes files from the space directories under OutDir that no
+	// longer exist in OCIS. It is skipped when the run had errors or warnings,
+	// so an incomplete read of the storage never deletes anything.
+	Prune bool
 }
 
 // Stats accumulates copy statistics.
@@ -54,6 +58,7 @@ type Stats struct {
 	Errors      int
 	Folders     int
 	BytesCopied int64
+	Pruned      int
 	Elapsed     time.Duration
 }
 
@@ -63,6 +68,8 @@ type logger struct {
 	verbose bool
 	quiet   bool
 	now     func() time.Time // clock for timestamps; time.Now when nil
+
+	warnings int // warnings seen, counted even when quiet
 }
 
 // printf writes a timestamped line: "2006-01-02 15:04:05 <message>".
@@ -106,6 +113,7 @@ func (l *logger) debug(format string, a ...any) {
 }
 
 func (l *logger) warn(format string, a ...any) {
+	l.warnings++
 	if !l.quiet {
 		l.printf(l.err, "WARNING: "+format, a...)
 	}
@@ -389,14 +397,25 @@ func collectTasks(files []fileEntry, nodeDir string, sp spaceInfo, opt Options, 
 		if opt.List {
 			continue
 		}
-		dst := filepath.Join(absOut, sp.Type, sp.User, f.ParentPath, f.Name)
-		if rel, err := filepath.Rel(absOut, dst); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		dst, ok := destPath(absOut, sp, f)
+		if !ok {
 			log.warn("Skipping %q: resolves outside output directory", f.Name)
 			continue
 		}
 		tasks = append(tasks, task{blob, dst})
 	}
 	return tasks
+}
+
+// destPath returns the output path of f, or false when it would resolve
+// outside absOut.
+func destPath(absOut string, sp spaceInfo, f fileEntry) (string, bool) {
+	dst := filepath.Join(absOut, sp.Type, sp.User, f.ParentPath, f.Name)
+	rel, err := filepath.Rel(absOut, dst)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	return dst, true
 }
 
 func countFolders(files []fileEntry, nodeDir string) int {
@@ -630,6 +649,9 @@ func Run(opt Options, stdout, stderr io.Writer) error {
 
 	start := time.Now()
 	var stats Stats
+	pruning := opt.Prune && !opt.Info && !opt.List
+	keep := map[string]map[string]struct{}{} // space root -> files that exist in OCIS
+	absOut, _ := filepath.Abs(opt.OutDir)
 
 	nodes, _ := filepath.Glob(filepath.Join(opt.TopDir, opt.StoragePrefix, "*", "*", "nodes"))
 	log.info("Found %d space(s)", len(nodes))
@@ -676,7 +698,22 @@ func Run(opt Options, stdout, stderr io.Writer) error {
 		log.info("  found %d file entries, checking blobs...", len(files))
 		tasks := collectTasks(files, nodeDir, sp, opt, log)
 		executeCopies(tasks, opt, &stats, log)
+		if pruning {
+			root := filepath.Join(absOut, sp.Type, sp.User)
+			if keep[root] == nil {
+				keep[root] = map[string]struct{}{}
+			}
+			for _, f := range files {
+				if dst, ok := destPath(absOut, sp, f); ok {
+					keep[root][dst] = struct{}{}
+				}
+			}
+		}
 		stats.Folders += countFolders(files, nodeDir)
+	}
+
+	if pruning {
+		prune(keep, opt.DryRun, &stats, log)
 	}
 
 	stats.Elapsed = time.Since(start)
@@ -684,6 +721,9 @@ func Run(opt Options, stdout, stderr io.Writer) error {
 	fmt.Fprintln(stdout, "\n--- Summary ---")
 	fmt.Fprintf(stdout, "Copied:  %d\n", stats.Copied)
 	fmt.Fprintf(stdout, "Skipped: %d (unchanged)\n", stats.Skipped)
+	if opt.Prune {
+		fmt.Fprintf(stdout, "Pruned:  %d\n", stats.Pruned)
+	}
 	fmt.Fprintf(stdout, "Errors:  %d\n", stats.Errors)
 	fmt.Fprintf(stdout, "Folders: %d\n", stats.Folders)
 	if stats.BytesCopied > 0 {

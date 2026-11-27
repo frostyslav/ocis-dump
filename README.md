@@ -37,6 +37,7 @@ Global flags: `-v, --verbose` and `-q, --quiet` (mutually exclusive; `--quiet` a
 | `-f, --force` | Overwrite even if unchanged |
 | `-j, --jobs N` | Parallel copy workers (default: 4) |
 | `--changes-dir DIR` | Also place every file copied in this run (new or updated) into `DIR`, at the same relative path |
+| `--prune` | Delete files in `outdir` that no longer exist in OCIS (see below). Works with `--dry-run`; not with `--list` or `--info` |
 | `--storage-prefix PATH` | Default: `storage/users/spaces` |
 | `--file-progress[=false]` | Show a line per large file being copied in each progress report (default: on). Env: `OCIS_DUMP_FILE_PROGRESS` |
 | `--file-progress-min-size SIZE` | Smallest file to show, e.g. `512KiB`, `10MiB`, `1GiB` (default: `1MiB`). Env: `OCIS_DUMP_FILE_PROGRESS_MIN_SIZE` |
@@ -44,6 +45,14 @@ Global flags: `-v, --verbose` and `-q, --quiet` (mutually exclusive; `--quiet` a
 Copies are incremental (size + mtime comparison).
 
 With `--changes-dir`, each file copied in a run is also placed under `DIR` at the same relative path as in `outdir`. Unchanged files are not. Files are hardlinked when `DIR` is on the same filesystem as `outdir`, and copied otherwise. Each file is staged under a hidden `.ocis-dump.tmp` name and renamed into place, so a program watching `DIR` never sees a partial file. Nothing is ever removed from `DIR`; whatever reads it can delete files once it is done with them. The directory is useful for feeding new and updated files to another tool, such as a document importer's consume folder.
+
+By default nothing is ever removed from `outdir`, so a file deleted in OCIS stays in the output. With `--prune`, the run ends by deleting every file under `<outdir>/<space type>/<username>/` that has no counterpart in OCIS, then removes the directories this leaves empty. Use `--dry-run --prune` first to see the list. Pruning is deliberately conservative:
+
+- It only touches the spaces processed in this run. `--user` and `--username` therefore limit it, and spaces that have disappeared from OCIS entirely are left alone.
+- It is skipped if the run had any errors or warnings, because an incomplete read of the storage would make live files look deleted.
+- It leaves a space alone when OCIS reported no files for it.
+- Any other file under a processed space directory is deleted too, including files you added by hand. Do not put `--changes-dir` inside `outdir`.
+- `--changes-dir` is never pruned.
 
 While copying, a progress line is printed every 2 seconds (files done, bytes, speed). With `--file-progress`, files above the size threshold also get their own line showing how much has been written. Flags override the environment variables, which are convenient in a compose file:
 

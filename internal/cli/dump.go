@@ -96,6 +96,7 @@ topdir is the OCIS data root (default: $HOME/.ocis); outdir defaults to ".".`,
 	f.BoolVarP(&opt.Info, "info", "i", false, "Only show space info, skip file tree")
 	f.BoolVarP(&opt.Force, "force", "f", false, "Force overwrite of all files, even if unchanged")
 	f.StringVar(&opt.ChangesDir, "changes-dir", "", "Also place every copied file (new or updated) into this directory, hardline when possible")
+	f.BoolVar(&opt.Prune, "prune", false, "Delete files in outdir that no longer exist in OCIS (skipped if the run had errors or warnings)")
 	f.IntVarP(&opt.Jobs, "jobs", "j", 4, "Number of parallel copy workers")
 	f.StringVar(&opt.StoragePrefix, "storage-prefix", dump.DefaultStoragePrefix, "Spaces path within the OCIS data directory")
 	f.BoolVar(&opt.FileProgress, "file-progress", envBool(envFileProgress, true, &envErr),
@@ -103,5 +104,7 @@ topdir is the OCIS data root (default: $HOME/.ocis); outdir defaults to ".".`,
 	f.StringVar(&minSize, "file-progress-min-size", envString(envFileProgressMinSize, "1MiB"),
 		"Smallest file to show with --file-progress, e.g. 512KiB, 10MiB, 1GiB (env "+envFileProgressMinSize+")")
 	cmd.MarkFlagsMutuallyExclusive("list", "dry-run")
+	cmd.MarkFlagsMutuallyExclusive("list", "prune")
+	cmd.MarkFlagsMutuallyExclusive("info", "prune")
 	return cmd
 }
